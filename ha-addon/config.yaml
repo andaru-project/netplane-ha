@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 name: "Andaru Netplane"
 description: "Open network configuration, information, and diagnostics plane for OpenWrt, RTLPlayground, Andaru, pfSense, OPNsense, UniFi, and SNMP gear"
-version: "0.5.0-a.5"
+version: "0.5.0-a.6"
 slug: "netplane"
 url: "https://github.com/andaru-project/netplane-ha"
 # Supervisor pulls this image at the add-on's version. Andaru's releases build and sign it (packaging/netplane,
