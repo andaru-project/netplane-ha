@@ -10,12 +10,12 @@ An open, driver-based **network configuration, information, and diagnostics plan
 
 1. **Standalone Core + Embedded Web UI**, built in Andaru (Go + React/TypeScript SPA, single static binary/container, embedded SQLite in WAL mode):
    - Capability-based canonical data model (devices, ports, media/SFP DOM, EEE/Flow Control, VLANs, FDB, ARP, LLDP, wireless radios/SSIDs, clients, gateways, DHCP leases).
-   - Native API/SSH drivers (**OpenWrt**, **pfSense**, **OPNsense**, **UniFi**) plus a standards-based **SNMP v2c/v3** driver.
-   - Cross-vendor L2/L3 topology solver (LLDP + FDB + ARP + wireless associations) and diagnostics: a cross-vendor FDB/MAC/IP lookup (`fdb_lookup`), ping and traceroute run on OpenWrt devices (the account needs LuCI's `luci-mod-network-diagnostics` ACL grant), and ping run on pfSense (REST API v2.7.0 or later, with the `api-v2-diagnostics-ping-post` privilege) and on OPNsense (the `page-diagnostics-ping` privilege). Andaru, UniFi, SNMP and RTLPlayground run no device-side diagnostic.
+   - Native API drivers (**OpenWrt**, **pfSense**, **OPNsense**, **UniFi**, **Andaru**, and switches running **RTLPlayground**) plus a standards-based **SNMP v2c/v3** driver.
+   - Cross-vendor L2/L3 topology solver (LLDP + FDB + ARP + wireless associations) and diagnostics: a cross-vendor FDB/MAC/IP lookup (`fdb_lookup`), ping and traceroute run on OpenWrt devices (the account needs LuCI's `luci-mod-network-diagnostics` ACL grant) and on Andaru firewalls (a remote one needs a token with `configuration.write`), and ping run on pfSense (REST API v2.7.0 or later, with the `api-v2-diagnostics-ping-post` privilege) and on OPNsense (the `page-diagnostics-ping` privilege). UniFi, SNMP and RTLPlayground devices run no diagnostics themselves.
 2. **Home Assistant Add-on with Ingress:**
    - Embeds the full UI directly into the Home Assistant sidebar and Android/iOS Companion Apps with SSO and zero extra exposed ports.
 3. **Thin Home Assistant Integration (`ha-integration/`):**
-   - Connects to `netplane` over HTTP/WebSocket and exposes only automation-worthy entities (device/WAN health, CPU and PoE draw, SFP optical alarms, `device_tracker` presence) without entity explosion or Recorder DB bloat.
+   - Connects to `netplane` over HTTP and exposes only automation-worthy entities (device/WAN health, CPU and PoE draw, SFP optical alarms, `device_tracker` presence) without entity explosion or Recorder DB bloat.
 
 The server, its drivers, its web UI and its container images are built in
 [andaru-project/andaru](https://github.com/andaru-project/andaru) (`cmd/netplane`, `internal/netplane`,
@@ -53,8 +53,33 @@ Releasing the Python client: PyPI never accepts a version twice, so only a commi
 2. Push the tag `client-v<version>` on the merge commit. The [PyPI](.github/workflows/pypi.yml) workflow checks that the tag matches the file and is on `main`, builds and tests the wheel, and publishes it through PyPI trusted publishing. The trusted publisher (workflow `pypi.yml`, environment `pypi`) must be registered on PyPI first.
 3. Once the version is on PyPI, open a pull request that sets the `netplane-client==<version>` requirement in `ha-integration/custom_components/netplane/manifest.json`.
 
-The upstreamable Apache-2.0 Home Assistant integration lives in
-[ha-integration/custom_components/netplane](ha-integration/custom_components/netplane).
+## Home Assistant integration
+
+The add-on gives you Netplane's UI in the sidebar. The integration adds your network's devices and their readings to
+Home Assistant as entities, for dashboards and automations. It is installed separately, and works with the add-on or
+with a standalone Netplane server.
+
+To install it:
+
+1. Download this repository and copy the folder
+   [ha-integration/custom_components/netplane](ha-integration/custom_components/netplane) into the `custom_components`
+   folder of your Home Assistant configuration (next to `configuration.yaml`; create it if it is missing).
+2. Restart Home Assistant.
+3. If you use the add-on, set an `api_token` of your choice in its options and restart it.
+4. Go to Settings → Devices & services → Add integration, choose Andaru Netplane, and enter:
+   - **Server URL:** for the add-on, `http://<hostname>:8099`, with the hostname shown on the add-on's page. The
+     address filled in by default reaches the add-on only if you opened port 8099 in its network settings. For a
+     standalone server, use its own address.
+   - **API Bearer Token:** the add-on's `api_token`, or the standalone server's token.
+
+It creates these entities:
+
+- **For each device:** whether it is online, its CPU usage, and an alarm for SFP modules with optical readings out of
+  range. Devices that report a PoE budget also get their PoE power draw.
+- **For each gateway:** whether it is online, and its round-trip time when the device reports one.
+- **For each client on the network:** a device tracker that shows whether it is connected. Home Assistant
+  usually adds these disabled; enable the ones you want in the entity's settings.
+- **For the whole network:** the number of active clients.
 
 ## Licensing
 
