@@ -51,6 +51,8 @@ class _MockHandler(BaseHTTPRequestHandler):
             self._send_json({"status": "ok"})
         elif self.path == "/api/v1/devices":
             self._send_json({"items": [{"id": "sw1", "name": "LG510S", "online": True}]})
+        elif self.path == "/api/v1/fleet/devices":  # an appliance's; literal, so that a wrong constant fails
+            self._send_json({"items": [{"id": "andaru:local"}]})
         elif self.path == "/api/v1/state":
             self._send_json({"devices": [{"id": "sw1"}], "clients": []})
         elif self.path.startswith("/api/v1/clients"):
@@ -101,15 +103,22 @@ class TestNetplaneClient(unittest.TestCase):
 
         asyncio.run(_run())
 
-    def test_api_prefix_and_not_found(self) -> None:
+    def test_appliance_prefix(self) -> None:
         async def _run() -> None:
             async with aiohttp.ClientSession() as session:
                 appliance = NetplaneClient(
                     f"http://127.0.0.1:{self.port}/", session, api_token="test-token", api_prefix=APPLIANCE_API_PREFIX
                 )
-                # The mock serves only /api/v1, so it has nothing at an appliance's paths.
-                with self.assertRaisesRegex(NetplaneNotFoundError, "/devices"):
-                    await appliance.list_devices()
+                self.assertEqual(await appliance.list_devices(), [{"id": "andaru:local"}])
+
+        asyncio.run(_run())
+
+    def test_not_found(self) -> None:
+        async def _run() -> None:
+            async with aiohttp.ClientSession() as session:
+                client = NetplaneClient(f"http://127.0.0.1:{self.port}", session, api_token="test-token")
+                with self.assertRaisesRegex(NetplaneNotFoundError, "/devices/none"):
+                    await client.get_device("none")
 
         asyncio.run(_run())
 
@@ -127,7 +136,7 @@ class TestEvents(unittest.IsolatedAsyncioTestCase):
         self.requests: list[web.Request] = []
         self.hang = False  # leave each connection open and silent instead of ending it
         app = web.Application()
-        app.router.add_get(f"{APPLIANCE_API_PREFIX}/events/stream", self._stream)
+        app.router.add_get("/api/v1/fleet/events/stream", self._stream)
         runner = web.AppRunner(app, handler_cancellation=True)
         await runner.setup()
         self.addAsyncCleanup(runner.cleanup)
