@@ -50,3 +50,20 @@ jobs:
         # Same image as home-assistant/actions/hassfest, which only finds integrations under a top-level
         # custom_components/; ours lives in ha-integration/.
         run: docker run --rm -v "$GITHUB_WORKSPACE/ha-integration:/github/workspace" ghcr.io/home-assistant/hassfest
+
+  ha-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.14"
+      - name: Test the HA integration in Home Assistant's core
+        # The package brings the Home Assistant version it is made for, whose constraints pin the rest: raise both together.
+        run: |
+          python3 -m pip install --quiet pytest-homeassistant-custom-component==0.13.375 \
+            -c https://raw.githubusercontent.com/home-assistant/core/2026.10.4/homeassistant/package_constraints.txt
+          cd ha-integration && python3 -m pytest -v tests/integration_test.py
