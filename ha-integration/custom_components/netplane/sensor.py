@@ -48,8 +48,11 @@ class NetplaneActiveClientsSensor(CoordinatorEntity[NetplaneCoordinator], Sensor
         self._attr_unique_id = f"{entry_id}_active_clients"
 
     @property
-    def native_value(self) -> int:
-        clients = (self.coordinator.data or {}).get("clients", [])
+    def native_value(self) -> int | None:
+        data = self.coordinator.data or {}
+        if data.get("awaiting_first_read"):
+            return None  # not all of them are known yet
+        clients = data.get("clients", [])
         return sum(1 for c in clients if c.get("online"))
 
 

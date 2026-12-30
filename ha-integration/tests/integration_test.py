@@ -239,3 +239,73 @@ async def test_unload_ends_the_listener(
     await _settle(hass)
     assert _reads(aioclient_mock) == 1
     assert events.qsize() == 1  # nobody takes it
+
+
+def _client(n: int, online: bool = True) -> dict:
+    return {"mac": f"aa:00:00:00:00:0{n}", "hostname": f"host{n}", "ips": [f"192.0.2.{n}"], "online": online}
+
+
+@pytest.fixture
+def trackers():
+    """Enable the trackers, which Home Assistant adds disabled."""
+    with patch(
+        "custom_components.netplane.device_tracker.NetplaneClientTracker.entity_registry_enabled_default", True
+    ):
+        yield
+
+
+async def _answer(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer, **state) -> list[str | None]:
+    """Let the next read answer with state; return the clients' trackers and count, None when there is no entity."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{STANDALONE}/state", json={"devices": [], "clients": [], "gateways": [], "links": [], **state})
+    await _pass(hass, freezer, DEFAULT_SCAN_INTERVAL + 1)
+    return _shown(hass)
+
+
+def _shown(hass: HomeAssistant) -> list[str | None]:
+    ids = [f"device_tracker.host{n}" for n in (1, 2, 3)] + ["sensor.netplane_active_clients"]
+    return [state.state if (state := hass.states.get(i)) else None for i in ids]
+
+
+async def test_server_restart_moves_nobody(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer, trackers: None
+) -> None:
+    """A restarted server knows nothing, then one device after the other."""
+    everyone = [_client(1), _client(2), _client(3, online=False)]
+    aioclient_mock.get(f"{STANDALONE}/state", json={**STATE, "clients": everyone})
+    entry = await _set_up(hass)
+    assert _shown(hass) == ["home", "home", "not_home", "2"]
+
+    # Nothing was read yet.
+    assert await _answer(hass, aioclient_mock, freezer, awaiting_first_read=True) == [
+        "home", "home", "not_home", "unknown",
+    ]
+    assert hass.states.get("device_tracker.host1").attributes["ip"] == "192.0.2.1"
+    # The firewall was: it knows host2 from a lease, but not that the access point has it. host3 has come home.
+    partly = [_client(2, online=False), _client(3)]
+    assert await _answer(hass, aioclient_mock, freezer, clients=partly, awaiting_first_read=True) == [
+        "home", "home", "home", "unknown",
+    ]
+    assert len(hass.data[DOMAIN][entry.entry_id].data["clients"]) == 3  # each once, however often it is read
+    # All were: host1 really left.
+    done = [_client(2), _client(3)]
+    assert await _answer(hass, aioclient_mock, freezer, clients=done, awaiting_first_read=False) == [
+        "not_home", "home", "home", "2",
+    ]
+    # A server from before the field says nothing of it.
+    assert await _answer(hass, aioclient_mock, freezer, clients=[_client(3)]) == ["not_home", "not_home", "home", "1"]
+
+
+async def test_setup_while_the_server_starts(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer, trackers: None
+) -> None:
+    """Both started together, such as after a power cut: nothing is known of a client that is not online yet."""
+    aioclient_mock.get(
+        f"{STANDALONE}/state", json={**STATE, "clients": [_client(1), _client(2, False)], "awaiting_first_read": True}
+    )
+    await _set_up(hass)
+    assert _shown(hass) == ["home", None, None, "unknown"]
+    done = [_client(1), _client(2), _client(3, online=False)]
+    assert await _answer(hass, aioclient_mock, freezer, clients=done, awaiting_first_read=False) == [
+        "home", "home", "not_home", "2",
+    ]

@@ -38,7 +38,7 @@ class NetplaneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
-            return await self.client.get_state()
+            state = await self.client.get_state()
         except NetplaneAuthError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -51,6 +51,14 @@ class NetplaneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="update_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
+        if state.get("awaiting_first_read"):
+            # The server started a moment ago and has not read every device yet, so a client that is missing or
+            # offline may be connected to one of the others: keep what was known of it, if anything.
+            online = [c for c in state["clients"] if c.get("online")]
+            macs = {c.get("mac") for c in online}
+            before = (self.data or {}).get("clients", [])
+            state["clients"] = online + [c for c in before if c.get("mac") not in macs]
+        return state
 
     async def async_listen(self) -> None:
         """Refresh each time the server has read a device; the periodic refresh goes on regardless.
