@@ -35,7 +35,7 @@
         "operationId": "getState",
         "summary": "Merged observed/live network state across all targets",
         "responses": {
-          "200": { "description": "NetworkState" }
+          "200": { "description": "NetworkState. awaiting_first_read is true while an enabled target has neither been read nor failed twice in a row since the server started or the target changed: clients can be missing until then" }
         }
       }
     },
@@ -58,20 +58,6 @@
         "responses": {
           "200": { "description": "DeviceDetail" },
           "404": { "description": "Not found" }
-        }
-      }
-    },
-    "/api/v1/devices/{id}/links/{ifName}/samples": {
-      "get": {
-        "operationId": "getLinkSamples",
-        "summary": "Rolling telemetry samples for one physical link",
-        "parameters": [
-          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
-          { "name": "ifName", "in": "path", "required": true, "schema": { "type": "string" } },
-          { "name": "since", "in": "query", "required": false, "schema": { "type": "string" } }
-        ],
-        "responses": {
-          "200": { "description": "LinkSample list envelope" }
         }
       }
     },
@@ -154,7 +140,6 @@
           "200": { "description": "DiagnosticResult" },
           "400": { "description": "Invalid diagnostic request" },
           "404": { "description": "Device or target not found" },
-          "500": { "description": "The stored state could not be read" },
           "501": { "description": "The device's driver cannot run this kind" },
           "502": { "description": "The device-side diagnostic failed to run" }
         }

@@ -84,6 +84,9 @@ It creates these entities:
 
 They update shortly after Netplane reads a device, at most every 10 seconds, and every 15 seconds in any case.
 
+After Netplane restarts, it has to read your devices again. Until it has, device trackers keep their last state and the
+number of active clients is unknown.
+
 ### Andaru appliance
 
 Give Home Assistant an API token that can only read the status:
