@@ -85,7 +85,8 @@ It creates these entities:
 They update shortly after Netplane reads a device, at most every 10 seconds, and every 15 seconds in any case.
 
 After Netplane restarts, it has to read your devices again. Until it has, device trackers keep their last state and the
-number of active clients is unknown.
+number of active clients is unknown. This works only with a Netplane server that reports that it is still
+reading them (`awaiting_first_read` in its answer); with any other server, clients can show as away during that time.
 
 ### Andaru appliance
 
