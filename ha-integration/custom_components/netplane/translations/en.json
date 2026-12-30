@@ -3,23 +3,24 @@
     "step": {
       "user": {
         "title": "Connect to Andaru Netplane",
-        "description": "Enter the URL of your Andaru Netplane server (standalone or Home Assistant Add-on).",
+        "description": "Enter the address of your Netplane server: the Home Assistant add-on, a standalone server, or an Andaru appliance. For an appliance, use the address you open its web interface at.",
         "data": {
           "url": "Server URL",
-          "api_token": "API Bearer Token (optional)"
+          "api_token": "API token (optional)"
         }
       },
       "reauth_confirm": {
         "title": "Reauthenticate with Andaru Netplane",
         "description": "The Andaru Netplane server at {url} rejected the stored API token. Enter the current token.",
         "data": {
-          "api_token": "API Bearer Token"
+          "api_token": "API token"
         }
       }
     },
     "error": {
       "cannot_connect": "Failed to connect to Andaru Netplane",
-      "invalid_auth": "Invalid API token"
+      "invalid_auth": "The server rejected the API token. On an Andaru appliance, the token needs the status.read permission.",
+      "untrusted_certificate": "Home Assistant does not trust the certificate of this server, or the certificate was issued for another address. The documentation of this integration says how to make Home Assistant trust it."
     },
     "abort": {
       "already_configured": "This Andaru Netplane server is already configured",

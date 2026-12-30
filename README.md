@@ -56,8 +56,9 @@ Releasing the Python client: PyPI never accepts a version twice, so only a commi
 ## Home Assistant integration
 
 The add-on gives you Netplane's UI in the sidebar. The integration adds your network's devices and their readings to
-Home Assistant as entities, for dashboards and automations. It is installed separately, and works with the add-on or
-with a standalone Netplane server.
+Home Assistant as entities, for dashboards and automations. It is installed separately, and works with the add-on,
+with a standalone Netplane server, and with the Netplane built into an [Andaru](https://github.com/andaru-project/andaru)
+appliance.
 
 To install it:
 
@@ -69,8 +70,8 @@ To install it:
 4. Go to Settings → Devices & services → Add integration, choose Andaru Netplane, and enter:
    - **Server URL:** for the add-on, `http://<hostname>:8099`, with the hostname shown on the add-on's page. The
      address filled in by default reaches the add-on only if you opened port 8099 in its network settings. For a
-     standalone server, use its own address.
-   - **API Bearer Token:** the add-on's `api_token`, or the standalone server's token.
+     standalone server, use its own address. For an Andaru appliance, see [below](#andaru-appliance).
+   - **API token:** the add-on's `api_token`, the standalone server's token, or one you create on the appliance.
 
 It creates these entities:
 
@@ -80,6 +81,46 @@ It creates these entities:
 - **For each client on the network:** a device tracker that shows whether it is connected. Home Assistant
   usually adds these disabled; enable the ones you want in the entity's settings.
 - **For the whole network:** the number of active clients.
+
+They update shortly after Netplane reads a device, at most every 10 seconds, and every 15 seconds in any case.
+
+### Andaru appliance
+
+Give Home Assistant an API token that can only read the status:
+
+1. On the appliance, open System → Users and create a user of the kind Service account with the role Read-only.
+2. Open System → Tokens, choose that user as the token owner, and create a token with only `status.read` in its scope.
+   When it expires, Home Assistant asks you for a new one.
+3. In the integration, enter that token, and as the server URL the address you open the appliance's web interface at,
+   such as `https://192.168.1.1:8443`.
+
+The integration only reads. To run a ping or a traceroute, use the appliance's own web interface.
+
+If you add more than one appliance, use Home Assistant 2026.8 or later: earlier versions show them as one device.
+
+#### If Home Assistant does not trust the certificate
+
+An appliance makes its own certificate when it is installed, and Home Assistant refuses it until you do one of these:
+
+- **Use a certificate from a public authority.** On the appliance, get one from Let's Encrypt under System →
+  Certificates and choose it as the HTTPS certificate of the management settings under Network → Interfaces. Then
+  enter the name it was issued for in the server URL. Home Assistant needs no change.
+- **Home Assistant Container or Core:** save the appliance's certificate as a PEM file (your browser can export it),
+  add it to a copy of the list of authorities Home Assistant uses, and name that copy in the environment variable
+  `REQUESTS_CA_BUNDLE`. For a container named `homeassistant`:
+
+  ```sh
+  docker exec homeassistant sh -c 'cat "$(python3 -m certifi)" /config/appliance.pem > /config/ca-bundle.pem'
+  ```
+
+  Then create the container again with `-e REQUESTS_CA_BUNDLE=/config/ca-bundle.pem`. The copy does not follow later
+  updates of the original list, so run the command again after you update Home Assistant.
+- **Home Assistant OS** has no setting for this. The community integration
+  [Additional CA](https://github.com/Athozs/hass-additional-ca), which is not ours, adds certificates to the ones Home
+  Assistant trusts.
+
+The integration has no option to skip the check: anyone between Home Assistant and the appliance could then read the
+token.
 
 ## Licensing
 

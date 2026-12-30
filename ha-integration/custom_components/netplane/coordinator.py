@@ -22,7 +22,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class NetplaneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Coordinates periodic state fetches from a netplane server."""
+    """Fetches the state from a netplane server, periodically and when the server says it changed."""
 
     def __init__(self, hass: HomeAssistant, client: NetplaneClient, entry_id: str) -> None:
         super().__init__(
@@ -50,6 +50,18 @@ class NetplaneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="update_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
+
+    async def async_listen(self) -> None:
+        """Refresh each time the server has read a device; the periodic refresh goes on regardless.
+
+        async_request_refresh limits these refreshes to one every 10 seconds, however many events come.
+        """
+        try:
+            async for event in self.client.listen():
+                if event.get("type") == "topology.updated":
+                    await self.async_request_refresh()
+        except NetplaneAuthError:
+            await self.async_request_refresh()  # meets the same refusal and asks the user for a new token
 
 
 @callback

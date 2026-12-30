@@ -11,10 +11,17 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_URL
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from netplane_client import NetplaneAuthError, NetplaneClient, NetplaneError
+from netplane_client import (
+    API_PREFIX,
+    APPLIANCE_API_PREFIX,
+    NetplaneAuthError,
+    NetplaneClient,
+    NetplaneError,
+    NetplaneNotFoundError,
+)
 import voluptuous as vol
 
-from .const import CONF_API_TOKEN, DOMAIN
+from .const import CONF_API_PREFIX, CONF_API_TOKEN, DOMAIN
 
 USER_SCHEMA = vol.Schema(
     {
@@ -29,18 +36,30 @@ class NetplaneConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for netplane."""
 
     VERSION = 1
+    _api_prefix = API_PREFIX
 
     async def _probe(self, url: str, token: str | None) -> str | None:
-        """Return an error key, or None when the server answers with this token."""
-        client = NetplaneClient(url, async_get_clientsession(self.hass), api_token=token)
-        try:
-            await client.get_health()
-            await client.list_devices()
-        except NetplaneAuthError:
-            return "invalid_auth"
-        except (NetplaneError, aiohttp.ClientError, TimeoutError):
-            return "cannot_connect"
-        return None
+        """Return an error key, or None when the server answers with this token.
+
+        Sets _api_prefix to where the API is: a standalone server or the add-on has it under the first, an Andaru
+        appliance under the second.
+        """
+        for self._api_prefix in (API_PREFIX, APPLIANCE_API_PREFIX):
+            client = NetplaneClient(
+                url, async_get_clientsession(self.hass), api_token=token, api_prefix=self._api_prefix
+            )
+            try:
+                await client.list_devices()
+            except NetplaneNotFoundError:
+                continue
+            except NetplaneAuthError:
+                return "invalid_auth"
+            except aiohttp.ClientConnectorCertificateError:
+                return "untrusted_certificate"
+            except (NetplaneError, aiohttp.ClientError, TimeoutError):
+                return "cannot_connect"
+            return None
+        return "cannot_connect"
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -56,7 +75,7 @@ class NetplaneConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
                     title=f"netplane ({url})",
-                    data={CONF_URL: url, CONF_API_TOKEN: token or ""},
+                    data={CONF_URL: url, CONF_API_TOKEN: token or "", CONF_API_PREFIX: self._api_prefix},
                 )
 
         return self.async_show_form(
@@ -81,7 +100,7 @@ class NetplaneConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = error
             else:
                 return self.async_update_reload_and_abort(
-                    entry, data_updates={CONF_API_TOKEN: token or ""}
+                    entry, data_updates={CONF_API_TOKEN: token or "", CONF_API_PREFIX: self._api_prefix}
                 )
 
         return self.async_show_form(
