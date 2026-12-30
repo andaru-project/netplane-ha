@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from datetime import timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
 from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER, ConfigEntryState
@@ -17,7 +17,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker, AiohttpClientMockResponse
 
-from custom_components.netplane.const import DEFAULT_SCAN_INTERVAL, DOMAIN
+from custom_components.netplane.const import DEFAULT_SCAN_INTERVAL, DOMAIN, STREAM_RETRY_INTERVAL
 from netplane_client import NetplaneAuthError
 
 URL = "http://netplane.test:8099"
@@ -165,6 +165,7 @@ async def test_timer_goes_on_without_the_stream(
     entry = await _set_up(hass)
     events.put_nowait(NetplaneAuthError("refused"))  # the one error that ends listen()
     await _settle(hass)
+    assert _reads(aioclient_mock) == 2  # at once, to learn whether the state is refused too
     reads = _reads(aioclient_mock)
     for n in range(1, 4):
         await _pass(hass, freezer, DEFAULT_SCAN_INTERVAL + 1)
@@ -173,15 +174,45 @@ async def test_timer_goes_on_without_the_stream(
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+@pytest.mark.parametrize("state", [{"json": STATE}, {"status": 503}])
+async def test_stream_refused_alone_is_tried_again(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, events: asyncio.Queue, state: dict
+) -> None:
+    aioclient_mock.get(f"{STANDALONE}/state", json=STATE)
+    await _set_up(hass)
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{STANDALONE}/state", **state)
+    waited, retry = [], asyncio.Event()
+
+    async def _sleep(seconds: float) -> None:
+        waited.append(seconds)
+        await retry.wait()
+
+    with patch("custom_components.netplane.coordinator.asyncio", Mock(sleep=_sleep)):
+        events.put_nowait(NetplaneAuthError("refused"))
+        events.put_nowait(UPDATED)
+        await _settle(hass)
+        assert waited == [STREAM_RETRY_INTERVAL]
+        assert events.qsize() == 1  # not listening yet
+        retry.set()
+        await _settle(hass)
+    assert events.empty()
+    assert not hass.config_entries.flow.async_progress()
+
+
 async def test_refused_stream_asks_for_a_new_token(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, events: asyncio.Queue
 ) -> None:
     aioclient_mock.get(f"{APPLIANCE}/state", json=STATE)
     entry = await _set_up(hass, api_prefix="/api/v1/fleet")
+    events.put_nowait(UPDATED)
+    await _settle(hass)  # the cooldown has begun: it must not delay the read that finds the refusal
     aioclient_mock.clear_requests()
     aioclient_mock.get(f"{APPLIANCE}/state", status=401)
-    events.put_nowait(NetplaneAuthError("refused"))
-    await _settle(hass)
+    with patch("custom_components.netplane.coordinator.asyncio", Mock(sleep=AsyncMock())) as patched:
+        events.put_nowait(NetplaneAuthError("refused"))
+        await _settle(hass)
+    patched.sleep.assert_not_called()  # the listener ended
     (flow,) = hass.config_entries.flow.async_progress()
     assert flow["context"]["source"] == SOURCE_REAUTH
 
@@ -193,6 +224,9 @@ async def test_refused_stream_asks_for_a_new_token(
     await hass.async_block_till_done()
     assert result["reason"] == "reauth_successful"
     assert entry.data == {"url": URL, "api_token": "new", "api_prefix": "/api/v1/fleet"}
+    events.put_nowait(UPDATED)
+    await _settle(hass)
+    assert events.empty()  # the reloaded entry listens
 
 
 async def test_unload_ends_the_listener(

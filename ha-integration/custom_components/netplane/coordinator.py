@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Iterable
 from datetime import timedelta
 import logging
@@ -16,7 +17,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from netplane_client import NetplaneAuthError, NetplaneClient, NetplaneError
 
-from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
+from .const import DEFAULT_SCAN_INTERVAL, DOMAIN, STREAM_RETRY_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,12 +57,17 @@ class NetplaneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         async_request_refresh limits these refreshes to one every 10 seconds, however many events come.
         """
-        try:
-            async for event in self.client.listen():
-                if event.get("type") == "topology.updated":
-                    await self.async_request_refresh()
-        except NetplaneAuthError:
-            await self.async_request_refresh()  # meets the same refusal and asks the user for a new token
+        while True:
+            try:
+                async for event in self.client.listen():
+                    if event.get("type") == "topology.updated":
+                        await self.async_request_refresh()
+            except NetplaneAuthError as err:
+                _LOGGER.debug("Event stream refused: %s", err)
+            await self.async_refresh()  # asks the user for a new token if the state is refused too
+            if isinstance(self.last_exception, ConfigEntryAuthFailed) and not self.last_update_success:
+                return  # the new token reloads the entry, which listens again
+            await asyncio.sleep(STREAM_RETRY_INTERVAL)
 
 
 @callback
