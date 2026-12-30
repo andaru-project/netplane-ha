@@ -8,10 +8,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
 import unittest
+from unittest import mock
 
 import aiohttp
+from aiohttp import web
 
-from netplane_client import NetplaneAuthError, NetplaneClient
+import netplane_client
+from netplane_client import (
+    APPLIANCE_API_PREFIX,
+    NetplaneAuthError,
+    NetplaneClient,
+    NetplaneError,
+    NetplaneNotFoundError,
+)
 
 
 class _MockHandler(BaseHTTPRequestHandler):
@@ -91,6 +100,128 @@ class TestNetplaneClient(unittest.TestCase):
                 self.assertTrue(diag["ok"])
 
         asyncio.run(_run())
+
+    def test_api_prefix_and_not_found(self) -> None:
+        async def _run() -> None:
+            async with aiohttp.ClientSession() as session:
+                appliance = NetplaneClient(
+                    f"http://127.0.0.1:{self.port}/", session, api_token="test-token", api_prefix=APPLIANCE_API_PREFIX
+                )
+                # The mock serves only /api/v1, so it has nothing at an appliance's paths.
+                with self.assertRaisesRegex(NetplaneNotFoundError, "/devices"):
+                    await appliance.list_devices()
+
+        asyncio.run(_run())
+
+
+def _event(n: int) -> bytes:
+    """An event as the server frames it."""
+    data = json.dumps({"id": f"evt-{n}", "type": "topology.updated", "severity": "info"})
+    return f"id: evt-{n}\nevent: topology.updated\ndata: {data}\n\n".encode()
+
+
+class TestEvents(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        # What each connection gets, in turn: a status that refuses it, or the chunks it is sent before it ends.
+        self.connections: list[int | list[bytes]] = []
+        self.requests: list[web.Request] = []
+        self.hang = False  # leave each connection open and silent instead of ending it
+        app = web.Application()
+        app.router.add_get(f"{APPLIANCE_API_PREFIX}/events/stream", self._stream)
+        runner = web.AppRunner(app, handler_cancellation=True)
+        await runner.setup()
+        self.addAsyncCleanup(runner.cleanup)
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        session = aiohttp.ClientSession()
+        self.addAsyncCleanup(session.close)
+        self.client = NetplaneClient(
+            f"http://127.0.0.1:{runner.addresses[0][1]}",
+            session,
+            api_token="test-token",
+            api_prefix=APPLIANCE_API_PREFIX,
+        )
+
+    async def _stream(self, request: web.Request) -> web.StreamResponse:
+        self.requests.append(request)
+        script = self.connections.pop(0)
+        if isinstance(script, int):
+            return web.Response(status=script)
+        resp = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await resp.prepare(request)
+        for chunk in script:
+            await resp.write(chunk)
+            await asyncio.sleep(0.01)  # so that the chunks arrive apart
+        if self.hang:
+            await asyncio.sleep(30)
+        return resp
+
+    async def test_parses_frames(self) -> None:
+        split = _event(2)
+        self.connections = [
+            [
+                b": connected\n\n",
+                _event(1),
+                b": keepalive\n\n",
+                split[:20],
+                split[20:],
+                b'event: x\r\ndata: {"id":\r\ndata: "evt-3"}\r\n\r\n',
+                b'data:{"id": "evt-4"}\n\n',
+                _event(5)[:-1],  # cut off before its blank line: not an event
+            ]
+        ]
+        got = [event["id"] async for event in self.client.stream_events()]
+        self.assertEqual(got, ["evt-1", "evt-2", "evt-3", "evt-4"])
+        self.assertEqual(self.requests[0].headers["Authorization"], "Bearer test-token")
+
+    async def _listen(self, count: int) -> tuple[list[str], list[float]]:
+        """Return the first count events of listen(), and how long it waited before each new connection."""
+        waits: list[float] = []
+        got: list[str] = []
+
+        async def _sleep(delay: float) -> None:
+            waits.append(delay)
+
+        # Replaces only the client's asyncio.sleep: the server here sleeps too.
+        with mock.patch.object(netplane_client, "asyncio", mock.Mock(sleep=_sleep)):
+            async with asyncio.timeout(10):
+                async for event in self.client.listen():
+                    got.append(event["id"])
+                    if len(got) == count:
+                        break
+        return got, waits
+
+    async def test_listen_reconnects_with_backoff(self) -> None:
+        self.connections = [
+            [_event(1)], 503, [b": connected\n\n"], [b"data: not JSON\n\n"], [_event(2)], [_event(3)]
+        ]
+        got, waits = await self._listen(3)
+        self.assertEqual(got, ["evt-1", "evt-2", "evt-3"])
+        # Longer after each connection that brought no event, and short again after one that did.
+        self.assertEqual(waits, [1, 2, 4, 8, 1])
+
+    async def test_listen_wait_is_capped(self) -> None:
+        self.connections = [*[502] * 8, [_event(1)]]
+        _, waits = await self._listen(1)
+        self.assertEqual(waits[-3:], [32, 60, 60])
+
+    async def test_listen_leaves_a_silent_connection(self) -> None:
+        self.hang = True
+        self.connections = [[_event(1)], [_event(2)]]
+        timeout = aiohttp.ClientTimeout(total=None, sock_read=0.1)
+        with mock.patch.object(netplane_client, "_STREAM_TIMEOUT", timeout):
+            self.assertEqual(await self._listen(2), (["evt-1", "evt-2"], [1]))
+
+    async def test_listen_stops_when_the_token_is_refused(self) -> None:
+        self.connections = [[_event(1)], 401]
+        with self.assertRaises(NetplaneAuthError):
+            await self._listen(2)
+
+    async def test_stream_errors(self) -> None:
+        for status, error in ((403, NetplaneAuthError), (404, NetplaneNotFoundError), (503, NetplaneError)):
+            self.connections = [status]
+            with self.assertRaises(error):
+                async for _ in self.client.stream_events():
+                    pass
 
 
 if __name__ == "__main__":
