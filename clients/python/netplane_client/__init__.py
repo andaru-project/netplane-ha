@@ -106,7 +106,7 @@ class NetplaneClient:
             payload["device_id"] = device_id
         return await self._request("POST", "/diagnostics", payload)
 
-    async def stream_events(self) -> AsyncIterator[dict[str, Any]]:
+    async def _stream_events(self) -> AsyncIterator[dict[str, Any]]:
         """Yield the server's events from one connection, until it ends."""
         path = "/events/stream"
         headers = {**self._headers(), "Accept": "text/event-stream"}
@@ -129,7 +129,7 @@ class NetplaneClient:
         delay = _RECONNECT_MIN
         while True:
             try:
-                async with aclosing(self.stream_events()) as events:
+                async with aclosing(self._stream_events()) as events:
                     async for event in events:
                         delay = _RECONNECT_MIN
                         yield event

@@ -169,7 +169,7 @@ class TestEvents(unittest.IsolatedAsyncioTestCase):
                 _event(5)[:-1],  # cut off before its blank line: not an event
             ]
         ]
-        got = [event["id"] async for event in self.client.stream_events()]
+        got = [event["id"] async for event in self.client._stream_events()]
         self.assertEqual(got, ["evt-1", "evt-2", "evt-3", "evt-4"])
         self.assertEqual(self.requests[0].headers["Authorization"], "Bearer test-token")
 
@@ -220,7 +220,7 @@ class TestEvents(unittest.IsolatedAsyncioTestCase):
         for status, error in ((403, NetplaneAuthError), (404, NetplaneNotFoundError), (503, NetplaneError)):
             self.connections = [status]
             with self.assertRaises(error):
-                async for _ in self.client.stream_events():
+                async for _ in self.client._stream_events():
                     pass
 
 
